@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Olist SQL Workbench</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e2e5ea; --text: #1d2330; --muted: #6b7280;
+    --accent: #1f6feb; --accent-dark: #1858c0; --err: #b42318; --errbg: #fef3f2; --code: #0f172a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         color: var(--text); background: var(--bg); display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  #status { margin-left: auto; font-size: 13px; color: var(--muted); }
+  main { flex: 1; display: flex; min-height: 0; }
+  aside { width: 260px; background: var(--panel); border-right: 1px solid var(--line);
+          overflow-y: auto; padding: 12px 12px 24px; flex-shrink: 0; }
+  aside h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+             margin: 8px 0 6px; }
+  details.tbl { margin: 0 0 2px; }
+  details.tbl summary { cursor: pointer; padding: 4px 6px; border-radius: 6px; font-weight: 600;
+                        list-style: none; display: flex; justify-content: space-between; }
+  details.tbl summary::-webkit-details-marker { display: none; }
+  details.tbl summary:hover { background: #eef2f7; }
+  details.tbl summary .n { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .col { display: flex; justify-content: space-between; padding: 2px 6px 2px 18px; cursor: pointer;
+         border-radius: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .col:hover { background: #eef2f7; }
+  .col .t { color: var(--muted); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 14px; }
+  section.work { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 12px 16px; gap: 10px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  select, button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+                   padding: 6px 10px; color: var(--text); }
+  select { max-width: 520px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { background: var(--accent-dark); }
+  button:disabled { opacity: .5; cursor: default; }
+  .kbd { color: var(--muted); font-size: 12px; }
+  textarea#sql { width: 100%; height: 38vh; min-height: 140px; resize: vertical; padding: 12px;
+                 border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--code);
+                 font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; tab-size: 4; outline: none; }
+  textarea#sql:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(31,111,235,.12); }
+  #results { flex: 1; overflow: auto; min-height: 0; }
+  .res { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+  .res .meta { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px;
+               border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .res .meta button { padding: 2px 8px; font-size: 12px; }
+  .scroll { overflow: auto; max-height: 60vh; }
+  table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 13px; }
+  th, td { padding: 5px 12px; border-bottom: 1px solid #eef0f3; text-align: left; white-space: nowrap; }
+  th { position: sticky; top: 0; background: #f9fafb; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.null { color: #9ca3af; font-style: italic; }
+  tr:hover td { background: #f8fafc; }
+  .error { background: var(--errbg); color: var(--err); border: 1px solid #fecdca; border-radius: 10px;
+           padding: 10px 12px; white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Olist SQL Workbench</h1>
+  <span class="sub">SQLite in your browser · Brazilian e-commerce database · no install, works offline</span>
+  <span id="status">Loading database…</span>
+</header>
+<main>
+  <aside>
+    <h2>Tables</h2>
+    <div id="schema"></div>
+    <p class="hint">Click a table name to see its columns. Click a column to insert its name into the editor.</p>
+  </aside>
+  <section class="work">
+    <div class="toolbar">
+      <select id="examples"><option value="">Open a project query…</option></select>
+      <button class="primary" id="run" disabled>▶ Run</button>
+      <span class="kbd">Ctrl/⌘ + Enter. If text is selected, only the selection runs.</span>
+      <button id="clear" style="margin-left:auto">Clear</button>
+    </div>
+    <textarea id="sql" spellcheck="false" wrap="off" placeholder="Write SQL here, e.g.  SELECT * FROM orders LIMIT 10;">SELECT order_status, COUNT(*) AS orders
+FROM orders
+GROUP BY order_status
+ORDER BY orders DESC;</textarea>
+    <div id="results"><div class="empty">Results will appear here.</div></div>
+  </section>
+</main>
+
+<script>/*__SQLJS__*/</script>
+<script id="dbdata" type="application/octet-stream">/*__DB__*/</script>
+<script id="queries" type="application/json">/*__QUERIES__*/</script>
+<script>
+(async function () {
+  const $ = (id) => document.getElementById(id);
+  const status = $("status"), editor = $("sql"), runBtn = $("run"), results = $("results");
+  const MAX_ROWS = 2000;
+  let db;
+
+  // ---- load the embedded database (gzip + base64) ----
+  try {
+    const b64 = $("dbdata").textContent.trim();
+    const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    const SQL = await initSqlJs();
+    db = new SQL.Database(bytes);
+    status.textContent = "Database ready ✓";
+    runBtn.disabled = false;
+  } catch (e) {
+    status.textContent = "Could not load database";
+    results.innerHTML = '<div class="error">' + esc(String(e)) +
+      '\nTry another browser (Chrome, Edge, Firefox or Safari, a recent version).</div>';
+    return;
+  }
+
+  // ---- schema sidebar ----
+  const tables = db.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values.map(r => r[0]);
+  const order = ["customers","orders","order_items","payments","reviews","products","sellers","category_translation"];
+  tables.sort((a, b) => (order.indexOf(a) + 99) % 199 - (order.indexOf(b) + 99) % 199);
+  const schemaEl = $("schema");
+  for (const t of tables) {
+    const n = db.exec(`SELECT COUNT(*) FROM "${t}"`)[0].values[0][0];
+    const cols = db.exec(`PRAGMA table_info("${t}")`)[0].values; // cid,name,type,notnull,dflt,pk
+    const d = document.createElement("details");
+    d.className = "tbl";
+    d.innerHTML = `<summary><span>${esc(t)}</span><span class="n">${n.toLocaleString("en-US")}</span></summary>` +
+      cols.map(c => `<div class="col" data-name="${esc(c[1])}"><span>${c[5] ? "🔑 " : ""}${esc(c[1])}</span><span class="t">${esc(c[2].toLowerCase())}</span></div>`).join("");
+    schemaEl.appendChild(d);
+  }
+  schemaEl.addEventListener("click", (e) => {
+    const c = e.target.closest(".col");
+    if (c) insertText(c.dataset.name);
+  });
+
+  // ---- project queries dropdown ----
+  const queries = JSON.parse($("queries").textContent);
+  const sel = $("examples");
+  let group = null, lastFile = null;
+  queries.forEach((q, i) => {
+    if (q.file !== lastFile) {
+      group = document.createElement("optgroup");
+      group.label = q.file;
+      sel.appendChild(group);
+      lastFile = q.file;
+    }
+    const o = document.createElement("option");
+    o.value = i; o.textContent = q.title;
+    group.appendChild(o);
+  });
+  sel.addEventListener("change", () => {
+    if (sel.value === "") return;
+    editor.value = queries[+sel.value].sql;
+    run();
+  });
+
+  // ---- run ----
+  function run() {
+    const selected = editor.value.substring(editor.selectionStart, editor.selectionEnd);
+    const sql = (selected.trim() ? selected : editor.value).trim();
+    if (!sql) return;
+    const t0 = performance.now();
+    results.innerHTML = "";
+    let out;
+    try {
+      out = db.exec(sql);
+    } catch (e) {
+      results.innerHTML = '<div class="error">Error: ' + esc(e.message) + "</div>";
+      status.textContent = "Error";
+      return;
+    }
+    const ms = Math.round(performance.now() - t0);
+    status.textContent = `Done in ${ms} ms`;
+    if (!out.length) {
+      results.innerHTML = '<div class="empty">Query ran. It returned no rows.</div>';
+      return;
+    }
+    out.forEach((r, idx) => results.appendChild(renderResult(r, idx, out.length)));
+  }
+
+  function renderResult(r, idx, total) {
+    const box = document.createElement("div");
+    box.className = "res";
+    const shown = r.values.slice(0, MAX_ROWS);
+    const numeric = r.columns.map((_, c) => shown.length > 0 && shown.every(row => row[c] === null || typeof row[c] === "number"));
+    const head = "<tr>" + r.columns.map(c => `<th>${esc(c)}</th>`).join("") + "</tr>";
+    const body = shown.map(row => "<tr>" + row.map((v, c) =>
+      v === null ? '<td class="null">NULL</td>'
+                 : `<td class="${numeric[c] ? "num" : ""}">${esc(fmt(v))}</td>`).join("") + "</tr>").join("");
+    const label = (total > 1 ? `Result ${idx + 1} of ${total} · ` : "") +
+      `${r.values.length.toLocaleString("en-US")} row${r.values.length === 1 ? "" : "s"}` +
+      (r.values.length > MAX_ROWS ? ` (first ${MAX_ROWS} shown)` : "");
+    box.innerHTML = `<div class="meta"><span>${label}</span><button>Download CSV</button></div>` +
+                    `<div class="scroll"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+    box.querySelector("button").onclick = () => downloadCsv(r);
+    return box;
+  }
+
+  function fmt(v) {
+    if (typeof v === "number" && !Number.isInteger(v)) return String(Math.round(v * 10000) / 10000);
+    return String(v);
+  }
+
+  function downloadCsv(r) {
+    const q = (v) => v === null ? "" : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+    const csv = [r.columns.map(q).join(",")].concat(r.values.map(row => row.map(q).join(","))).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "result.csv";
+    a.click();
+  }
+
+  function insertText(text) {
+    const s = editor.selectionStart, e = editor.selectionEnd;
+    editor.setRangeText(text, s, e, "end");
+    editor.focus();
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  runBtn.onclick = run;
+  $("clear").onclick = () => { editor.value = ""; results.innerHTML = ""; sel.value = ""; editor.focus(); };
+  editor.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); }
+    if (e.key === "Tab") { e.preventDefault(); insertText("    "); }
+  });
+  run();
+})();
+</script>
+</body>
+</html>
