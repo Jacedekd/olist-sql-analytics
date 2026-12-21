@@ -2,6 +2,7 @@
 Builds SQL_Workbench.html: one self-contained file with
   - sql.js (SQLite compiled to WebAssembly, MIT licence) - scripts/vendor/sql-wasm-inline.js
   - the database data/ecommerce.db (gzip + base64)
+  - CodeMirror 5 editor (MIT licence) with SQL highlighting and autocomplete
   - all project queries from sql/01..04 for the "Open a project query" menu
 
 Run:  python3 scripts/build_sql_tool.py   (after build_db.py)
@@ -45,8 +46,16 @@ def main():
     with open(os.path.join(ROOT, "scripts", "sql_tool_template.html"), encoding="utf-8") as fh:
         html = fh.read()
 
+    cm_dir = os.path.join(ROOT, "scripts", "vendor", "codemirror")
+    def cm(*names):
+        return "\n".join(open(os.path.join(cm_dir, n), encoding="utf-8").read() for n in names)
+    cm_css = cm("codemirror.css", "show-hint.css")
+    cm_js = cm("codemirror.js", "sql.js", "show-hint.js", "matchbrackets.js", "closebrackets.js")
+
     queries_json = json.dumps(queries, ensure_ascii=False).replace("</", "<\\/")
-    html = (html.replace("/*__SQLJS__*/", sqljs)
+    html = (html.replace("/*__CM_CSS__*/", cm_css)
+                .replace("/*__CM_JS__*/", cm_js)
+                .replace("/*__SQLJS__*/", sqljs)
                 .replace("/*__DB__*/", db_b64)
                 .replace("/*__QUERIES__*/", queries_json))
     out = os.path.join(ROOT, "SQL_Workbench.html")

@@ -64,6 +64,30 @@
            padding: 10px 12px; white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
   .empty { color: var(--muted); padding: 24px; text-align: center; }
 </style>
+<style>/*__CM_CSS__*/</style>
+<style>
+  /* SQL editor (CodeMirror) */
+  .CodeMirror { height: 38vh; min-height: 160px; border: 1px solid var(--line); border-radius: 10px;
+                font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; padding: 6px 0; resize: vertical; overflow: hidden; }
+  .CodeMirror-focused { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(31,111,235,.12); }
+  .CodeMirror-gutters { background: #fafbfc; border-right: 1px solid #eef0f3; }
+  .CodeMirror-linenumber { color: #a0a7b4; }
+  .cm-s-default .cm-keyword { color: #1f4fd8; font-weight: 600; }
+  .cm-s-default .cm-builtin { color: #8a3ffc; }
+  .cm-s-default .cm-string  { color: #0a7d3b; }
+  .cm-s-default .cm-number  { color: #b45309; }
+  .cm-s-default .cm-comment { color: #8b93a1; font-style: italic; }
+  .cm-s-default .cm-operator { color: #374151; }
+  .CodeMirror-matchingbracket { background: #e0ecff; color: inherit !important; }
+  .CodeMirror-hints { font: 13px ui-monospace, Menlo, Consolas, monospace; border-radius: 8px; border: 1px solid var(--line);
+                      box-shadow: 0 8px 24px rgba(15,23,42,.14); padding: 4px; max-height: 18em; z-index: 50; }
+  .CodeMirror-hint { padding: 3px 8px; border-radius: 5px; display: flex; gap: 18px; justify-content: space-between; color: var(--text); }
+  li.CodeMirror-hint-active { background: var(--accent); color: #fff; }
+  .CodeMirror-hint .kind { color: #9aa3b2; font-size: 11px; }
+  li.CodeMirror-hint-active .kind { color: #dbe6ff; }
+  .editor-help { color: var(--muted); font-size: 12px; margin-top: -4px; }
+  .editor-help b { color: var(--text); font-weight: 600; }
+</style>
 </head>
 <body>
 <header>
@@ -88,6 +112,7 @@
 FROM orders
 GROUP BY order_status
 ORDER BY orders DESC;</textarea>
+    <div class="editor-help">Suggestions appear as you type: <b>↑ ↓</b> choose, <b>Enter</b> or <b>Tab</b> insert, <b>Esc</b> close, <b>Ctrl + Space</b> show them again. After <b>o.</b> you get the columns of the table with alias <b>o</b>.</div>
     <div id="results"><div class="empty">Results will appear here.</div></div>
   </section>
 </main>
@@ -95,12 +120,33 @@ ORDER BY orders DESC;</textarea>
 <script>/*__SQLJS__*/</script>
 <script id="dbdata" type="application/octet-stream">/*__DB__*/</script>
 <script id="queries" type="application/json">/*__QUERIES__*/</script>
+<script>/*__CM_JS__*/</script>
 <script>
 (async function () {
   const $ = (id) => document.getElementById(id);
-  const status = $("status"), editor = $("sql"), runBtn = $("run"), results = $("results");
+  const status = $("status"), runBtn = $("run"), results = $("results");
   const MAX_ROWS = 2000;
   let db;
+
+  // ---- SQL editor with highlighting and autocomplete ----
+  const cm = CodeMirror.fromTextArea($("sql"), {
+    mode: "text/x-sqlite",
+    lineNumbers: true,
+    indentUnit: 4,
+    tabSize: 4,
+    indentWithTabs: false,
+    matchBrackets: true,
+    autoCloseBrackets: "()''\"\"",
+    extraKeys: {
+      "Ctrl-Enter": () => run(),
+      "Cmd-Enter": () => run(),
+      "Ctrl-Space": (ed) => ed.showHint({ completeSingle: false }),
+      "Tab": (ed) => ed.somethingSelected() ? ed.indentSelection("add") : ed.replaceSelection("    "),
+      "Shift-Tab": (ed) => ed.indentSelection("subtract"),
+    },
+  });
+  cm.setSize(null, null);
+  window.sqlEditor = cm;
 
   // ---- load the embedded database (gzip + base64) ----
   try {
@@ -124,9 +170,11 @@ ORDER BY orders DESC;</textarea>
   const order = ["customers","orders","order_items","payments","reviews","products","sellers","category_translation"];
   tables.sort((a, b) => (order.indexOf(a) + 99) % 199 - (order.indexOf(b) + 99) % 199);
   const schemaEl = $("schema");
+  const schemaCols = {};
   for (const t of tables) {
     const n = db.exec(`SELECT COUNT(*) FROM "${t}"`)[0].values[0][0];
     const cols = db.exec(`PRAGMA table_info("${t}")`)[0].values; // cid,name,type,notnull,dflt,pk
+    schemaCols[t] = cols.map(c => c[1]);
     const d = document.createElement("details");
     d.className = "tbl";
     d.innerHTML = `<summary><span>${esc(t)}</span><span class="n">${n.toLocaleString("en-US")}</span></summary>` +
@@ -136,6 +184,80 @@ ORDER BY orders DESC;</textarea>
   schemaEl.addEventListener("click", (e) => {
     const c = e.target.closest(".col");
     if (c) insertText(c.dataset.name);
+  });
+
+  // ---- autocomplete: tables, columns, keywords, functions ----
+  const KEYWORDS = ["SELECT", "FROM", "WHERE", "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "OFFSET", "JOIN",
+    "LEFT JOIN", "INNER JOIN", "ON", "AS", "AND", "OR", "NOT", "IN", "IS NULL", "IS NOT NULL", "BETWEEN", "LIKE",
+    "DISTINCT", "CASE", "WHEN", "THEN", "ELSE", "END", "WITH", "UNION ALL", "UNION", "DESC", "ASC", "EXISTS",
+    "NOT EXISTS", "OVER", "PARTITION BY", "NULL"];
+  const FUNCS = ["COUNT", "SUM", "AVG", "MIN", "MAX", "ROUND", "COALESCE", "IFNULL", "NULLIF", "CAST", "strftime",
+    "julianday", "date", "datetime", "LAG", "LEAD", "RANK", "DENSE_RANK", "ROW_NUMBER", "NTILE", "FIRST_VALUE",
+    "LAST_VALUE", "LENGTH", "UPPER", "LOWER", "SUBSTR", "REPLACE", "TRIM", "ABS"];
+  const hintTables = {};
+  for (const t of tables) hintTables[t] = schemaCols[t];
+
+  function sqlHint(ed) {
+    const cur = ed.getCursor();
+    const tok = ed.getTokenAt(cur);
+    if (tok.type && /string|comment/.test(tok.type)) return null;   // no hints inside '...' or -- comments
+    const before = ed.getLine(cur.line).slice(0, cur.ch);
+    const dot = before.match(/([A-Za-z_]\w*)\.(\w*)$/);
+    const text = ed.getValue();
+    const items = [];
+    const seen = new Set();
+    const add = (word, kind, isFunc) => {
+      const key = word.toLowerCase() + "|" + kind;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const item = {
+        text: isFunc ? word + "()" : word,
+        render: (el) => { el.innerHTML = `<span>${esc(isFunc ? word + "()" : word)}</span><span class="kind">${esc(kind)}</span>`; },
+      };
+      if (isFunc) item.hint = (ed, data) => {        // insert NAME() and put the cursor inside ()
+        ed.replaceRange(word + "()", data.from, data.to);
+        ed.setCursor(CodeMirror.Pos(data.from.line, data.from.ch + word.length + 1));
+      };
+      items.push(item);
+    };
+
+    if (dot) {
+      // "o." or "orders." -> columns of that table / alias
+      const name = dot[1], prefix = dot[2].toLowerCase();
+      let table = hintTables[name] ? name : null;
+      if (!table) {
+        const re = new RegExp("\\b(" + tables.join("|") + ")\\s+(?:AS\\s+)?" + name + "\\b", "i");
+        const a = text.match(re);
+        if (a) table = tables.find(t => t.toLowerCase() === a[1].toLowerCase());
+      }
+      const source = table ? [table] : tables;      // alias not defined yet -> columns of all tables
+      for (const t of source) for (const c of hintTables[t]) if (c.toLowerCase().startsWith(prefix)) add(c, t);
+      const list = items.filter(i => i.text.toLowerCase() !== prefix);
+      if (!list.length) return null;
+      return { list, from: CodeMirror.Pos(cur.line, cur.ch - dot[2].length), to: cur };
+    }
+
+    const w = before.match(/[A-Za-z_]\w*$/);
+    if (!w) return null;
+    const prefix = w[0].toLowerCase();
+    // 1) columns of tables used in this query, 2) table names, 3) other columns, 4) keywords and functions
+    const used = tables.filter(t => new RegExp("\\b" + t + "\\b", "i").test(text));
+    for (const t of used) for (const c of hintTables[t]) if (c.toLowerCase().startsWith(prefix)) add(c, t);
+    for (const t of tables) if (t.toLowerCase().startsWith(prefix)) add(t, "table");
+    for (const k of KEYWORDS) if (k.toLowerCase().startsWith(prefix)) add(k, "keyword");
+    for (const f of FUNCS) if (f.toLowerCase().startsWith(prefix)) add(f, "function", true);
+    for (const t of tables) if (!used.includes(t))
+      for (const c of hintTables[t]) if (c.toLowerCase().startsWith(prefix)) add(c, t);
+    const list = items.filter(i => i.text.toLowerCase() !== prefix);
+    if (!list.length) return null;
+    return { list: list.slice(0, 60), from: CodeMirror.Pos(cur.line, cur.ch - w[0].length), to: cur };
+  }
+
+  cm.setOption("hintOptions", { hint: sqlHint, completeSingle: false });
+  cm.on("inputRead", (ed, change) => {
+    if (change.origin !== "+input") return;
+    const ch = change.text[change.text.length - 1].slice(-1);
+    if (/[\w.]/.test(ch)) ed.showHint({ hint: sqlHint, completeSingle: false });
   });
 
   // ---- project queries dropdown ----
@@ -155,14 +277,15 @@ ORDER BY orders DESC;</textarea>
   });
   sel.addEventListener("change", () => {
     if (sel.value === "") return;
-    editor.value = queries[+sel.value].sql;
+    cm.setValue(queries[+sel.value].sql);
     run();
   });
 
   // ---- run ----
   function run() {
-    const selected = editor.value.substring(editor.selectionStart, editor.selectionEnd);
-    const sql = (selected.trim() ? selected : editor.value).trim();
+    if (!db) return;
+    const selected = cm.getSelection();
+    const sql = (selected.trim() ? selected : cm.getValue()).trim();
     if (!sql) return;
     const t0 = performance.now();
     results.innerHTML = "";
@@ -216,9 +339,8 @@ ORDER BY orders DESC;</textarea>
   }
 
   function insertText(text) {
-    const s = editor.selectionStart, e = editor.selectionEnd;
-    editor.setRangeText(text, s, e, "end");
-    editor.focus();
+    cm.replaceSelection(text);
+    cm.focus();
   }
 
   function esc(s) {
@@ -226,11 +348,7 @@ ORDER BY orders DESC;</textarea>
   }
 
   runBtn.onclick = run;
-  $("clear").onclick = () => { editor.value = ""; results.innerHTML = ""; sel.value = ""; editor.focus(); };
-  editor.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); }
-    if (e.key === "Tab") { e.preventDefault(); insertText("    "); }
-  });
+  $("clear").onclick = () => { cm.setValue(""); results.innerHTML = ""; sel.value = ""; cm.focus(); };
   run();
 })();
 </script>
